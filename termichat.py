@@ -123,51 +123,38 @@ file.close()
 
 
 
+headers = {
+    "Authorization": f"Bearer {TOKEN}",
+    "Accept": "application/vnd.github+json"
+}
+
 if IDINFO == ROOMSERVER:
     print(color("[+] Creating github based servers...","yellow","end"))
     create_url = 'https://api.github.com/gists'
-        
-    create_data = {
-        "public": False,
-        "files": {
-            "idinfo.txt": {
-                "content": "[]"
-            }
-        }
-    }
-    try:
-        response = requests.post(create_url, json=create_data, auth=HTTPBasicAuth(USERNAME, TOKEN))
-        IDINFO = str(response.json()['id'])
-    except:
-        print(color("[!] Internet is not connected. Please try again.",'bold','red','end'))
-        quit()
     
     create_data = {
         "public": False,
-        "files": {
-            "roomserver.txt": {
-                "content": "[]"
-            }
-        }
+        "files": {"idinfo.txt": {"content": "[]"}}
     }
-    try:
-        response = requests.post(create_url, json=create_data, auth=HTTPBasicAuth(USERNAME, TOKEN))
-        ROOMSERVER = str(response.json()['id'])
-    except:
-        print(color("[!] Internet is not connected. Please try again.",'bold','red','end'))
-        quit()
+    response = requests.post(create_url, headers=headers, json=create_data)
+    IDINFO = str(response.json()['id'])
+
+    create_data = {
+        "public": False,
+        "files": {"roomserver.txt": {"content": "[]"}}
+    }
+    response = requests.post(create_url, headers=headers, json=create_data)
+    ROOMSERVER = str(response.json()['id'])
 
     file = open("gists.json","w")
-    file.write("{'username': "+ f"'{USERNAME}','token':"+ f"'{TOKEN}', 'idinfo':"+ f"'{IDINFO}', 'roomserver':"+ f"'{ROOMSERVER}'"+"}")
+    file.write("{'username': '"+USERNAME+"','token':'"+TOKEN+"', 'idinfo':'"+IDINFO+"', 'roomserver':'"+ROOMSERVER+"'}")
     file.close()
 
-
-
-
 class ServerError(Exception):
-     def __init__(self,mess):
+    def __init__(self,mess):
         self.message = mess
         super().__init__(self.message)
+
 
 
 
@@ -232,102 +219,73 @@ def text_modify(text):
     modified_text = re.sub(pattern, replacement, text)
     modified_text = modified_text.replace('__ESCAPED_DOLLAR__{', r'${')
     return modified_text + col['end']
-    
+
+
 class Server:
     def __init__(self,USERNAME, TOKEN, IDINFO, ROOMSERVER):
         self.username = USERNAME
         self.token = TOKEN
-    
+
+    def _headers(self):
+        return {
+            "Authorization": f"Bearer {self.token}",
+            "Accept": "application/vnd.github+json"
+        }
+
     def edit_gist(self,gist_id,filename,new_content):
         edit_url = f'https://api.github.com/gists/{gist_id}'
-
-        update_data = {
-            "files": {
-                filename: {
-                    "content": new_content
-                }
-            }
-        }
-        try:
-            response = requests.patch(edit_url, json=update_data, auth=HTTPBasicAuth(self.username, self.token))
-        except:
-            print(color("[!] Internet is not connected. Please try again.",'bold','red','end'))
-            quit()
+        update_data = {"files": {filename: {"content": new_content}}}
+        requests.patch(edit_url, headers=self._headers(), json=update_data)
 
     def read_gist(self,gist_id):
         read_url = f'https://api.github.com/gists/{gist_id}'
-        try:
-            response = requests.get(read_url)
-        except:
-            print(color("[!] Internet is not connected. Please try again.",'bold','red','end'))
-            quit()
+        response = requests.get(read_url, headers=self._headers())
         if response.status_code == 200:
             gist = response.json()
             for filename, file_info in gist['files'].items():
-                return filename,file_info["content"]
+                return filename, file_info["content"]
 
-
-    
-    
-    
-
-
-
-
-
-
-    #creating id
     def create_id(self,username,nickname,passwd):
-        content = self.read_gist(IDINFO)[1]
-        content = eval(content)
+        content = eval(self.read_gist(IDINFO)[1])
         for m in content:
             if m["username"] == username:
                 raise ServerError("Username already Exists")
-        content.append(eval('{"username":"'+username+'","nickname":"'+nickname+'","password":'+str(simple_hash(passwd))+'}'))
+        content.append({"username":username,"nickname":nickname,"password":passwd})
         self.edit_gist(IDINFO,"idinfo.txt",str(content))
-        
-    
-    #deleting id
+
     def delete_id(self,username,passwd):
         content = eval(self.read_gist(IDINFO)[1])
         for m in range(len(content)):
             c = content[m]
-            if c["username"] == username and c["password"] == simple_hash(passwd):
+            if c["username"] == username and c["password"] == passwd:
                 content.pop(m)
                 self.edit_gist(IDINFO,'idinfo.txt',str(content))
                 return
         raise ServerError("Invalid username or password")
-    
-    #editing id
-    def edit_id(self,mode,username,passwd,new_one):
-        content = eval(self.read_gist(IDINFO)[1])
-        for m in range(len(content)):
-            c = content[m]
-            if c["username"] == username and c["password"] == simple_hash(passwd):
-                #mode 0 = nickname, 1 = password
-                if mode == 0:
-                    c["nickname"] = new_one
-                else:
-                    c["password"] = simple_hash(new_one)
-                
-                content[m] = c
-                self.edit_gist(IDINFO,'idinfo.txt',str(content))
-                return
-        raise ServerError("Invalid username or password")
-
 
     def sign_id(self, username, passwd):
         file, content = self.read_gist(IDINFO)
         content = eval(content)
         for m in range(len(content)):
             c = content[m]
-            if c["username"] == username and c["password"] == simple_hash(passwd):
+            if c["username"] == username and c["password"] == passwd:
                 return c
         raise ServerError("Invalid username or password")
-    
-    
-    
-    
+
+    def create_room(self,room_name,passwd,id):
+        content = eval(self.read_gist(ROOMSERVER)[1])
+        room_id = int(''.join([str(random.choice(range(10))) for _ in range(6)]))
+        create_url = 'https://api.github.com/gists'
+        create_data = {
+            "public": False,
+            "files": {f"{room_name}.json": {"content": str({"room_id":room_id,"password":passwd,"members":[id],"admins":[id],"chats":[]})}}
+        }
+        response = requests.post(create_url, headers=self._headers(), json=create_data)
+        gist_id = str(response.json()['id'])
+        content.append({"room_id":room_id,"gist_id":gist_id})
+        self.edit_gist(ROOMSERVER, "roomserver.txt", str(content))
+        return room_id, gist_id
+
     def get_room(self,room_id,passwd):
         content = eval(self.read_gist(ROOMSERVER)[1])
         for m in range(len(content)):
@@ -343,84 +301,35 @@ class Server:
         
         raise ServerError("Room does not Exists")
         
-    
-    #create room
-    def create_room(self,room_name,passwd,id):
-        content = eval(self.read_gist(ROOMSERVER)[1])
-        while True:
-            room_id = ''
-            for i in range(6):
-                room_id += str(random.choice([0,1,2,3,4,5,6,7,8,9]))
-            room_id = int(room_id)
-            for m in content:
-                if m['room_id'] == room_id:
-                    continue
-            break
-        
-        create_url = 'https://api.github.com/gists'
-        
-        create_data = {
-            "public": False,
-            "files": {
-                f"{room_name}.json": {
-                    "content": str({"room_id":room_id,"password":simple_hash(passwd),"members":[id],"admins":[id],"chats":[]})
-                }
-            }
-        }
-        try:
-            response = requests.post(create_url, json=create_data, auth=HTTPBasicAuth(self.username, self.token))
-        except:
-            print(color("[!] Internet is not connected. Please try again.",'bold','red','end'))
-            quit()
-            
-        gist_id = str(response.json()['id'])
-        content.append({"room_id":room_id,"gist_id":gist_id})
-        self.edit_gist(ROOMSERVER, "roomserver.txt", str(content))
-        return room_id, gist_id
-    
     def delete_room(self, room_id,passwd):
         content = eval(self.read_gist(ROOMSERVER)[1])
         for m in range(len(content)):
             c = content[m]
             if c['room_id'] == room_id:
                 gist_id = c['gist_id']
-                
                 room_content = eval(self.read_gist(gist_id)[1])
-                if room_content["password"] == simple_hash(passwd):
-            
-                    delete_url = f'https://api.github.com/gists/{gist_id}'
-                    try:
-                        response = requests.delete(delete_url, auth=HTTPBasicAuth(self.username, self.token))
-                    except:
-                        print(color("[!] Internet is not connected. Please try again.",'bold','red','end'))
-                        quit()
-            
+                if room_content["password"] == passwd:
+                    delete_url = 'https://api.github.com/gists/{gist_id}'
+                    requests.delete(delete_url, headers=self._headers())
                     content.pop(m)
                     self.edit_gist(ROOMSERVER, "roomserver.txt", str(content))
                     return
                 else:
                     raise ServerError("Invalid Room Password")
-        
         raise ServerError("Room does not Exists")
-                
-    
-    def chat(self,username,room_gist_id,passwd,text,time):
+
+    def chat(self,username,room_gist_id,passwd,text,timestamp):
         file, content = self.read_gist(room_gist_id)
         content = eval(content)
-        if content['password'] == simple_hash(passwd):
+        if content['password'] == passwd:
             chats = content["chats"]
-            
-            cont = {"username":username,"text":text,"time":time}
-            chats.append(cont)
+            chats.append({"username":username,"text":text,"time":timestamp})
             content["chats"] = chats
-            
             self.edit_gist(room_gist_id, file, str(content))
         else:
             raise ServerError('Invalid room password.')
-            
-    
-    
 
+    
 
 
 
